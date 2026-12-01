@@ -1,0 +1,1 @@
+-keep class com.volume.up.MainActivity { *; }
