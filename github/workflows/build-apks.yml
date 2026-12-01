@@ -1,0 +1,71 @@
+name: Build Volume Controls APKs
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build unsigned release APKs
+        run: gradle assembleRelease --no-daemon
+
+      - name: Align and sign both APKs
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS"
+          mkdir -p dist
+
+          keytool -genkeypair -v \
+            -keystore release.jks \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias volumecontrols \
+            -storepass volume123 \
+            -keypass volume123 \
+            -dname "CN=VolumeControls, OU=App, O=VolumeControls, L=Unknown, ST=Unknown, C=US"
+
+          "$BUILD_TOOLS/zipalign" -v -p 4 \
+            volume-up/build/outputs/apk/release/volume-up-release-unsigned.apk \
+            volume-up-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release.jks --ks-key-alias volumecontrols \
+            --ks-pass pass:volume123 --key-pass pass:volume123 \
+            --out dist/VolumeUp.apk volume-up-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose dist/VolumeUp.apk
+
+          "$BUILD_TOOLS/zipalign" -v -p 4 \
+            volume-down/build/outputs/apk/release/volume-down-release-unsigned.apk \
+            volume-down-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release.jks --ks-key-alias volumecontrols \
+            --ks-pass pass:volume123 --key-pass pass:volume123 \
+            --out dist/VolumeDown.apk volume-down-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose dist/VolumeDown.apk
+
+          ls -lh dist/
+
+      - name: Upload VolumeUp and VolumeDown APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: VolumeControls-APKs
+          path: dist/*.apk
+          if-no-files-found: error
